@@ -8,7 +8,7 @@ add_library(keyguard_core
 target_include_directories(keyguard_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(keyguard_core PRIVATE ${LLVM_DEFINITIONS_LIST})
 target_include_directories(keyguard_core PUBLIC ${LLVM_INCLUDE_DIRS})
-target_link_libraries(keyguard_core PRIVATE LLVMCore LLVMSupport LLVMIRReader LLVMAsmParser LLVMBitReader)
+target_link_libraries(keyguard_core PRIVATE LLVMAnalysis LLVMCore LLVMSupport LLVMIRReader LLVMAsmParser LLVMBitReader)
 target_compile_options(keyguard_core PRIVATE ${LLVM_COMPILE_FLAGS})
 
 # Исполняемая утилита keyguard-analyze.
@@ -51,6 +51,14 @@ if(BUILD_TESTING)
     add_test(NAME test-reporting COMMAND test-reporting)
     set_tests_properties(test-reporting PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+    # AppleClang ищет в /usr/local/include раньше путей импортированных целей.
+    # Отложим этот путь, чтобы заголовки GTest соответствовали выбранной библиотеке.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND EXISTS "/usr/local/include/gtest/gtest.h")
+      foreach(test_target IN ITEMS test-analysis test-reporting)
+        target_compile_options(${test_target} PRIVATE "SHELL:-idirafter /usr/local/include")
+      endforeach()
+    endif()
   else()
     message(STATUS "GTest не найден — модульные тесты не будут собраны.")
   endif()
