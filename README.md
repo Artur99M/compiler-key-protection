@@ -53,7 +53,8 @@
 
 ## Сборка и запуск
 
-Из корня репозитория с CMake 3.16+, C++20 и LLVM (в виде `find_package(LLVM CONFIG)`) выполните:
+Для сборки нужны CMake 3.16+, компиляторы C и C++20 и пакет разработки LLVM
+с файлом `LLVMConfig.cmake`. Из корня репозитория выполните:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -61,8 +62,16 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
+На macOS CMake также ищет LLVM, установленный через `brew install llvm`.
+Для установки в другом каталоге задайте `LLVM_DIR` равным пути к каталогу
+с файлом `LLVMConfig.cmake`. Путь для LLVM из Homebrew можно получить так:
+
+```sh
+export LLVM_DIR="$("$(brew --prefix llvm)/bin/llvm-config" --cmakedir)"
+```
+
 Утилита `keyguard-analyze` из `src/` реализует статический анализ
-секретозависимых операций в LLVM IR (см. `docs/analysis.md` и `task.md`).
+секретозависимых операций в LLVM IR.
 Пример запуска:
 
 ```sh
@@ -85,10 +94,9 @@ build/src/keyguard-analyze tests/fixtures/01_secret_branch.ll \
   --function secret_cond --secret-arg 0 --csv findings.csv
 ```
 
-CTest, помимо модульных тестов GoogleTest, запускает `cli-checks` — проверки
-командной строки, диагностики ошибок и воспроизводимости отчёта. Фактически
-проверенные версии LLVM, ОС, архитектуры и компилятора приведены в
-`docs/analysis.md`.
+CTest запускает `cli-checks` для проверки командной строки, диагностики ошибок
+и воспроизводимости CSV. При наличии GoogleTest запускаются также модульные
+тесты анализа и отчётности.
 
 ### Базовый проект
 
@@ -108,7 +116,6 @@ CTest запускает `build_smoke` и передаёт тестовый ар
 - `src/reporting/` — вывод в консоль и запись CSV.
 - `tests/` — модульные тесты (`test_analysis.cpp`, `test_reporting.cpp`) и
   контрольные IR-примеры (`tests/fixtures/*.ll`).
-- `docs/analysis.md` — модель анализа, поддерживаемые операции и ограничения.
 
 ## Материалы и задачи
 
