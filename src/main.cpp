@@ -1,7 +1,8 @@
+#include <llvm/ADT/Twine.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/ADT/StringRef.h>
 
 #include <filesystem>
-#include <iostream>
 #include <limits>
 #include <optional>
 #include <string>
@@ -13,19 +14,21 @@
 
 using kga::AnalysisResult;
 using kga::LoadOutcome;
+namespace fs = std::filesystem;
 
 namespace {
 
+// Text fields borrow command-line arguments for the lifetime of main.
 struct Options {
-    std::string input_path;
-    std::string function_name;
+    llvm::StringRef input_path;
+    llvm::StringRef function_name;
     std::optional<unsigned> secret_arg;
-    std::optional<std::string> csv_path;
+    std::optional<llvm::StringRef> csv_path;
     bool show_help = false;
 };
 
 void print_help() {
-    std::cout << "Использование: keyguard-analyze input.ll "
+    llvm::outs() << "Использование: keyguard-analyze input.ll "
                  "--function <имя> --secret-arg <N> [--csv <путь>] [--help]\n\n"
               << "Статический анализатор секретозависимых операций в LLVM IR.\n\n"
               << "Параметры:\n"
@@ -37,7 +40,7 @@ void print_help() {
               << "Параметр со значением можно записать и как --function=имя.\n";
 }
 
-bool parse_unsigned(const std::string& text, unsigned& value) {
+bool parse_unsigned(llvm::StringRef text, unsigned& value) {
     if (text.empty())
         return false;
     unsigned long long parsed = 0;
@@ -55,51 +58,49 @@ bool parse_unsigned(const std::string& text, unsigned& value) {
 
 // Возвращает текст ошибки (пустой при успехе). --help обрабатывается отдельно,
 // поэтому он работает даже без обязательных параметров.
-std::string parse_cli(const std::vector<std::string>& args, Options& options) {
+std::string parse_cli(const std::vector<llvm::StringRef>& args, Options& options) {
     for (std::size_t i = 0; i < args.size(); ++i) {
-        const std::string& arg = args[i];
+        const llvm::StringRef arg = args[i];
         if (arg == "--help" || arg == "-h") {
             options.show_help = true;
             return {};
         }
 
-        if (arg.rfind("--", 0) != 0) {
+        if (!arg.starts_with("--")) {
             if (!options.input_path.empty()) {
-                return "Несколько входных файлов: " + arg;
+                return ("Несколько входных файлов: " + arg).str();
             }
             options.input_path = arg;
             continue;
         }
 
         const std::size_t equals = arg.find('=');
-        const std::string name = arg.substr(0, equals);
-        std::string value;
-        if (equals != std::string::npos)
+        const llvm::StringRef name = arg.substr(0, equals);
+        llvm::StringRef value;
+        if (equals != llvm::StringRef::npos)
             value = arg.substr(equals + 1);
 
         if (name != "--function" && name != "--secret-arg" && name != "--csv") {
-            return "Неизвестный параметр: " + arg;
+            return ("Неизвестный параметр: " + arg).str();
         }
 
-        if (equals == std::string::npos) {
-            if (i + 1 >= args.size() || args[i + 1].rfind("--", 0) == 0) {
-                return "Параметр " + name + " требует значения.";
+        if (equals == llvm::StringRef::npos) {
+            if (i + 1 >= args.size() || args[i + 1].starts_with("--")) {
+                return ("Параметр " + name + " требует значения.").str();
             }
             value = args[++i];
         }
         if (value.empty())
-            return "Параметр " + name + " требует значения.";
+            return ("Параметр " + name + " требует значения.").str();
 
         if (name == "--function") {
             options.function_name = value;
         } else if (name == "--csv") {
             options.csv_path = value;
-        } else {
-            unsigned parsed = 0;
-            if (!parse_unsigned(value, parsed)) {
-                return "Некорректный номер секретного аргумента: " + value;
-            }
+        } else if (unsigned parsed = 0; parse_unsigned(value, parsed)) {
             options.secret_arg = parsed;
+        } else {
+            return ("Некорректный номер секретного аргумента: " + value).str();
         }
     }
 
@@ -118,11 +119,11 @@ std::string parse_cli(const std::vector<std::string>& args, Options& options) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    const std::vector<std::string> args(argv + 1, argv + argc);
+    const std::vector<llvm::StringRef> args(argv + 1, argv + argc);
     Options options;
 
     if (const std::string error = parse_cli(args, options); !error.empty()) {
-        std::cerr << "Ошибка: " << error << "\n";
+        llvm::errs() << "Ошибка: " << error << "\n";
         print_help();
         return 1;
     }
@@ -131,43 +132,38 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    LoadOutcome load = kga::load_module(options.input_path);
-    if (!load.ok) {
-        std::cerr << "Ошибка загрузки: " << load.error << "\n";
+    AnalysisResult result;
+    if (LoadOutcome load = kga::load_module(options.input_path); !load.ok) {
+        llvm::errs() << "Ошибка загрузки: " << load.error << "\n";
         return 1;
-    }
-
-    llvm::Module& module = *load.module;
-    llvm::Function* function = module.getFunction(options.function_name);
-    if (function == nullptr) {
-        std::cerr << "Ошибка: функция «" << options.function_name << "» не найдена в модуле.\n";
+    } else if (auto* function = load.module->getFunction(options.function_name); function == nullptr) {
+        llvm::errs() << "Ошибка: функция «" << options.function_name << "» не найдена в модуле.\n";
         return 1;
-    }
-
-    if (std::string validation_error;
-        !kga::validate_function(*function, *options.secret_arg, validation_error)) {
-        std::cerr << "Ошибка: " << validation_error << "\n";
+    } else if (std::string validation_error;
+               !kga::validate_function(*function, *options.secret_arg, validation_error)) {
+        llvm::errs() << "Ошибка: " << validation_error << "\n";
         return 1;
+    } else {
+        result = kga::analyze_function(*function, *options.secret_arg);
     }
-
-    AnalysisResult result = kga::analyze_function(*function, *options.secret_arg);
-    result.module_name = options.input_path;
+    result.module_name = options.input_path.str();
     result.secret_arg = *options.secret_arg;
 
     kga::print_console_summary(result);
 
-    if (options.csv_path.has_value()) {
+    if (const auto& csv = options.csv_path; csv.has_value()) {
+        const fs::path csv_path(csv->begin(), csv->end());
         if (std::error_code error;
-            std::filesystem::exists(*options.csv_path, error) &&
-            std::filesystem::equivalent(options.input_path, *options.csv_path, error)) {
-            std::cerr << "Ошибка: путь CSV указывает на входной файл.\n";
+            fs::exists(csv_path, error) &&
+            fs::equivalent(result.module_name, csv_path, error)) {
+            llvm::errs() << "Ошибка: путь CSV указывает на входной файл.\n";
             return 1;
         } else if (error) {
-            std::cerr << "Ошибка проверки пути CSV: " << error.message() << "\n";
+            llvm::errs() << "Ошибка проверки пути CSV: " << error.message() << "\n";
             return 1;
         }
-        if (std::string csv_error; !kga::write_csv(result, *options.csv_path, csv_error)) {
-            std::cerr << "Ошибка: " << csv_error << "\n";
+        if (std::string csv_error; !kga::write_csv(result, *csv, csv_error)) {
+            llvm::errs() << "Ошибка: " << csv_error << "\n";
             return 1;
         }
     }

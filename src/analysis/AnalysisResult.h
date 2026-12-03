@@ -1,5 +1,7 @@
 #pragma once
 
+#include <llvm/ADT/StringRef.h>
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -12,15 +14,21 @@ enum class Kind {
   SecretBranch,                // секретозависимое условие условного перехода (br)
   SecretSwitch,                // секретозависимое выбирающее значение switch
   SecretAddress,               // секретозависимый адрес чтения или записи
+  SecretSelect,
+  SecretIndirectCall,
+  SecretMemoryLength,
+  UnclearedBuffer,
+  SecretOutput,
+  SecretOutputLength,
+  SecretMask,
+  SecretAllocationSize,
   UnknownCall,                 // ограничение: неизвестный вызов
   InlineAsm,                   // ограничение: inline assembly
-  UnsupportedMemoryAccess,     // ограничение: неподдерживаемый доступ к памяти
-  AnalysisLimit                // ограничение: достигнут предел итераций
+  UnsupportedMemoryAccess      // ограничение: неподдерживаемый доступ к памяти
 };
 
 // У одной записи есть тип (находка или ограничение), класс зависимости,
-// инструкция и описание. Для находок kind — класс из ТЗ:
-//   secret_branch / secret_switch / secret_address.
+// инструкция и описание.
 // Для ограничений kind — вид ограничения
 //   unknown_call / inline_asm / unsupported_memory_access.
 struct Record {
@@ -45,6 +53,6 @@ struct AnalysisResult {
 };
 
 // Человекочитаемые строки классов/ограничений (для CSV и консоли).
-std::string kind_to_string(Kind kind);
+llvm::StringRef kind_to_string(Kind kind);
 
 }  // namespace kga

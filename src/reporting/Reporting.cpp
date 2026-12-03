@@ -1,8 +1,10 @@
 #include "Reporting.h"
 
+#include <llvm/ADT/Twine.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
-#include <fstream>
+#include <algorithm>
 #include <string>
 
 namespace kga {
@@ -13,16 +15,9 @@ const char kLineEnding[] = "\r\n"; // RFC 4180
 
 } // namespace
 
-std::string csv_escape(const std::string& field) {
-    bool needs_quoting = false;
-    for (char c : field) {
-        if (c == ',' || c == '"' || c == '\n' || c == '\r') {
-            needs_quoting = true;
-            break;
-        }
-    }
-    if (!needs_quoting)
-        return field;
+std::string csv_escape(llvm::StringRef field) {
+    if (const auto special = field.find_first_of(",\"\n\r"); special == llvm::StringRef::npos)
+        return field.str();
 
     std::string escaped;
     escaped.reserve(field.size() + 2);
@@ -49,14 +44,14 @@ void print_console_summary(const AnalysisResult& result) {
     } else {
         llvm::outs() << "Найдено секретозависимых операций: " << finding_count << "\n";
         // Фиксированный порядок классов обеспечивает воспроизводимость сводки.
-        const Kind finding_kinds[] = {Kind::SecretBranch, Kind::SecretSwitch, Kind::SecretAddress};
+        const Kind finding_kinds[] = {Kind::SecretBranch, Kind::SecretSwitch, Kind::SecretAddress,
+                                      Kind::SecretSelect, Kind::SecretIndirectCall, Kind::SecretMemoryLength,
+                                      Kind::UnclearedBuffer, Kind::SecretOutput, Kind::SecretOutputLength,
+                                      Kind::SecretMask, Kind::SecretAllocationSize};
         for (Kind kind : finding_kinds) {
-            std::size_t count = 0;
-            for (const Record& record : result.records) {
-                if (record.type == RecordType::Finding && record.kind == kind)
-                    ++count;
-            }
-            if (count != 0) {
+            if (const auto count = std::count_if(result.records.begin(), result.records.end(), [kind](const Record& record) {
+                    return record.type == RecordType::Finding && record.kind == kind;
+                }); count != 0) {
                 llvm::outs() << "  " << kind_to_string(kind) << ": " << count << "\n";
             }
         }
@@ -65,52 +60,44 @@ void print_console_summary(const AnalysisResult& result) {
     const auto constraint_count = result.constraints();
     llvm::outs() << "Ограничений анализа: " << constraint_count << "\n";
     if (constraint_count != 0) {
-        const Kind constraint_kinds[] = {Kind::UnknownCall, Kind::InlineAsm, Kind::UnsupportedMemoryAccess,
-                                         Kind::AnalysisLimit};
+        const Kind constraint_kinds[] = {Kind::UnknownCall, Kind::InlineAsm, Kind::UnsupportedMemoryAccess};
         for (Kind kind : constraint_kinds) {
-            std::size_t count = 0;
-            for (const Record& record : result.records) {
-                if (record.type == RecordType::Constraint && record.kind == kind) {
-                    ++count;
-                }
-            }
-            if (count != 0) {
+            if (const auto count = std::count_if(result.records.begin(), result.records.end(), [kind](const Record& record) {
+                    return record.type == RecordType::Constraint && record.kind == kind;
+                }); count != 0) {
                 llvm::outs() << "  " << kind_to_string(kind) << ": " << count << "\n";
             }
         }
     }
 }
 
-bool write_csv(const AnalysisResult& result, const std::string& csv_path, std::string& error) {
+bool write_csv(const AnalysisResult& result, llvm::StringRef csv_path, std::string& error) {
     // Бинарный режим и явные CRLF дают одинаковый файл на всех платформах.
-    std::ofstream output(csv_path, std::ios::out | std::ios::trunc | std::ios::binary);
-    if (!output.is_open()) {
-        error = "Не удалось открыть файл для записи: " + csv_path;
+    if (int fd; llvm::sys::fs::openFileForWrite(csv_path, fd)) {
+        error = ("Не удалось открыть файл для записи: " + csv_path).str();
         return false;
-    }
+    } else {
+        llvm::raw_fd_ostream output(fd, /*shouldClose=*/true);
+        output << "record_type,function,kind,instruction,source_file,source_line,"
+                  "description"
+               << kLineEnding;
 
-    output << "record_type,function,kind,instruction,source_file,source_line,"
-              "description"
-           << kLineEnding;
+        for (const Record& record : result.records) {
+            const llvm::StringRef record_type = record.type == RecordType::Finding ? "finding" : "constraint";
+            output << csv_escape(record_type) << ',' << csv_escape(record.function) << ','
+                   << csv_escape(kind_to_string(record.kind)) << ',' << csv_escape(record.instruction) << ','
+                   << csv_escape(record.source_file) << ',' << record.source_line << ','
+                   << csv_escape(record.description) << kLineEnding;
+        }
 
-    for (const Record& record : result.records) {
-        const std::string record_type = record.type == RecordType::Finding ? "finding" : "constraint";
-        output << csv_escape(record_type) << ',' << csv_escape(record.function) << ','
-               << csv_escape(kind_to_string(record.kind)) << ',' << csv_escape(record.instruction) << ','
-               << csv_escape(record.source_file) << ',' << std::to_string(record.source_line) << ','
-               << csv_escape(record.description) << kLineEnding;
-        if (!output) {
-            error = "Ошибка при записи CSV-файла: " + csv_path;
+        output.close();
+        if (output.has_error()) {
+            output.clear_error();
+            error = ("Ошибка при записи CSV-файла: " + csv_path).str();
             return false;
         }
+        return true;
     }
-
-    output.flush();
-    if (!output) {
-        error = "Ошибка при записи CSV-файла: " + csv_path;
-        return false;
-    }
-    return true;
 }
 
 } // namespace kga

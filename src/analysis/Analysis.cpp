@@ -1,18 +1,26 @@
 #include "Analysis.h"
+#include "Cleanup.h"
 
+#include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/Analysis/ValueTracking.h>
+#include <llvm/Analysis/LoopInfo.h>
+#include <llvm/IR/Dominators.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DebugLoc.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/Module.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Value.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <map>
+#include <optional>
 #include <string>
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -20,12 +28,29 @@ namespace kga {
 
 namespace {
 
-constexpr int kMaxIterations = 10000;
-
 llvm::SmallVector<const llvm::Value*, 4> base_objects(const llvm::Value* address) {
     llvm::SmallVector<const llvm::Value*, 4> objects;
     if (address->getType()->isPointerTy()) {
         llvm::getUnderlyingObjects(address, objects, nullptr, 0);
+        // При -O0 Clang сохраняет параметры-указатели в локальных ячейках.
+        std::unordered_set<const llvm::Value*> seen(objects.begin(), objects.end());
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            const auto* load = llvm::dyn_cast<llvm::LoadInst>(objects[i]);
+            if (!load || !llvm::isa<llvm::AllocaInst>(load->getPointerOperand()))
+                continue;
+            const auto* slot = load->getPointerOperand();
+            for (const auto* user : slot->users()) {
+                const auto* store = llvm::dyn_cast<llvm::StoreInst>(user);
+                if (!store || store->getPointerOperand() != slot || !store->getValueOperand()->getType()->isPointerTy())
+                    continue;
+                llvm::SmallVector<const llvm::Value*, 4> sources;
+                llvm::getUnderlyingObjects(store->getValueOperand(), sources, nullptr, 0);
+                for (const auto* source : sources) {
+                    if (seen.insert(source).second)
+                        objects.push_back(source);
+                }
+            }
+        }
     }
     return objects;
 }
@@ -39,21 +64,19 @@ void fill_source_location(const llvm::Instruction* instruction, std::string& sou
                           unsigned& source_line) {
     if (instruction == nullptr)
         return;
-    const llvm::DebugLoc& loc = instruction->getDebugLoc();
-    if (!loc)
+    if (const llvm::DebugLoc& loc = instruction->getDebugLoc(); !loc) {
         return;
-    const llvm::DILocation* dil = loc.get();
-    if (dil == nullptr)
-        return;
-    if (const llvm::DILocation* inlined = dil->getInlinedAt()) {
-        dil = inlined;
-    }
-    if (const llvm::DIScope* scope = dil->getScope()) {
-        if (const llvm::DIFile* file = scope->getFile()) {
-            source_file = file->getFilename().str();
+    } else if (const llvm::DILocation* dil = loc.get()) {
+        if (const llvm::DILocation* inlined = dil->getInlinedAt()) {
+            dil = inlined;
         }
+        if (const llvm::DIScope* scope = dil->getScope()) {
+            if (const llvm::DIFile* file = scope->getFile()) {
+                source_file = file->getFilename().str();
+            }
+        }
+        source_line = dil->getLine();
     }
-    source_line = dil->getLine();
 }
 
 std::string dump_instruction(const llvm::Instruction* instruction) {
@@ -66,35 +89,54 @@ std::string dump_instruction(const llvm::Instruction* instruction) {
     return text;
 }
 
-std::string called_name(const llvm::CallBase& call) {
-    const llvm::Function* callee = call.getCalledFunction();
-    return callee == nullptr ? std::string() : callee->getName().str();
+llvm::StringRef called_name(const llvm::CallBase& call) {
+    if (const llvm::Function* callee = call.getCalledFunction())
+        return callee->getName();
+    return {};
 }
 
 bool is_debug_intrinsic(const llvm::CallBase& call) {
-    const std::string name = called_name(call);
-    return name.rfind("llvm.dbg.", 0) == 0 || name.rfind("llvm.lifetime.", 0) == 0 || name == "llvm.assume" ||
-           name == "llvm.prefetch" || name == "llvm.sideeffect" || name.rfind("llvm.invariant.", 0) == 0;
+    const llvm::StringRef name = called_name(call);
+    return name.starts_with("llvm.dbg.") || name.starts_with("llvm.lifetime.") || name == "llvm.assume" ||
+           name == "llvm.prefetch" || name == "llvm.sideeffect" || name.starts_with("llvm.invariant.");
 }
 
-} // namespace
+struct MaskedAccess {
+    const llvm::Value* address;
+    const llvm::Value* mask;
+    bool store;
+};
 
-AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
-    AnalysisResult result;
-    result.function_name = fn.getName().str();
-    if (secret_arg >= fn.arg_size())
-        return result; // защита от неверного входа
+std::optional<MaskedAccess> masked_access(const llvm::CallBase& call) {
+    switch (call.getIntrinsicID()) {
+    case llvm::Intrinsic::masked_load:
+    case llvm::Intrinsic::masked_gather:
+        return MaskedAccess{call.getArgOperand(0), call.getArgOperand(call.arg_size() - 2), false};
+    case llvm::Intrinsic::masked_store:
+    case llvm::Intrinsic::masked_scatter:
+        return MaskedAccess{call.getArgOperand(1), call.getArgOperand(call.arg_size() - 1), true};
+    default:
+        return std::nullopt;
+    }
+}
 
-    llvm::Argument* secret_argument = fn.getArg(secret_arg);
+using ValueSet = std::unordered_set<const llvm::Value*>;
 
-    // Значения, производные от секретного входа. Множество монотонно растёт,
-    // поэтому итерационный алгоритм достигает неподвижной точки за конечное
-    // число шагов.
-    std::unordered_set<const llvm::Value*> secret_values;
-    secret_values.insert(secret_argument);
+struct FunctionAnalysis {
+    ValueSet secret_arguments;
+    ValueSet tainted_arguments;
+    std::vector<Record> records;
+    std::unordered_set<unsigned> written_parameters;
+    std::vector<llvm::Function*> callers;
+    bool queued = false;
+};
 
-    // Локальные объекты, которые могут содержать секрет.
-    std::unordered_set<const llvm::Value*> tainted_objects;
+std::vector<Record> analyze_body(
+    llvm::Function& fn, ValueSet secret_values, ValueSet tainted_objects,
+    std::unordered_set<unsigned>& written_parameters,
+    const std::unordered_map<llvm::Function*, FunctionAnalysis>& states,
+    llvm::function_ref<void(llvm::Function&, unsigned, bool, bool)> schedule_call) {
+    std::vector<Record> records;
 
     std::vector<llvm::Instruction*> instructions;
     for (llvm::BasicBlock& block : fn) {
@@ -108,8 +150,9 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
         return value != nullptr && secret_values.count(value) != 0;
     };
 
-    auto add_record = [&fn, &result](RecordType type, Kind kind, const llvm::Instruction* instruction,
-                                     const std::string& description) {
+    // Добавляет находку или ограничение в результат анализа.
+    auto add_record = [&fn, &records](RecordType type, Kind kind, const llvm::Instruction* instruction,
+                                     llvm::StringRef description) {
         Record record;
         record.type = type;
         record.kind = kind;
@@ -118,8 +161,8 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
         if (instruction != nullptr) {
             fill_source_location(instruction, record.source_file, record.source_line);
         }
-        record.description = description;
-        result.records.push_back(record);
+        record.description = description.str();
+        records.push_back(std::move(record));
     };
 
     // Является ли адрес локальным объектом, описанным моделью памяти.
@@ -138,10 +181,24 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
         return false;
     };
 
-    auto taint_object = [&tainted_objects](const llvm::Value* address) {
+    std::map<const llvm::AllocaInst*, std::vector<const llvm::Instruction*>> buffer_writes;
+    const llvm::Instruction* current_write = nullptr;
+    auto taint_object = [&tainted_objects, &written_parameters, &buffer_writes, &current_write](const llvm::Value* address) {
         bool changed = false;
         for (const auto* object : base_objects(address)) {
-            if (llvm::isa<llvm::AllocaInst>(object) && tainted_objects.insert(object).second)
+            if (const auto* argument = llvm::dyn_cast<llvm::Argument>(object)) {
+                if (!argument->hasByValAttr())
+                    written_parameters.insert(argument->getArgNo());
+            } else if (!llvm::isa<llvm::AllocaInst>(object)) {
+                continue;
+            }
+            if (const auto* buffer = llvm::dyn_cast<llvm::AllocaInst>(object);
+                buffer && (buffer->getAllocatedType()->isArrayTy() || buffer->isArrayAllocation())) {
+                auto& writes = buffer_writes[buffer];
+                if (!llvm::is_contained(writes, current_write))
+                    writes.push_back(current_write);
+            }
+            if (tainted_objects.insert(object).second)
                 changed = true;
         }
         return changed;
@@ -155,8 +212,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
     // помеченный локальный объект.
     auto has_secret_input = [is_secret, is_tainted_object](const llvm::CallBase& call) -> bool {
         for (unsigned i = 0; i < call.arg_size(); ++i) {
-            const llvm::Value* arg = call.getArgOperand(i);
-            if (is_secret(arg) || is_tainted_object(arg))
+            if (const llvm::Value* arg = call.getArgOperand(i); is_secret(arg) || is_tainted_object(arg))
                 return true;
         }
         return false;
@@ -186,12 +242,11 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
 
     // Итерационная неподвижная точка: распространяем метки, пока есть изменения.
     bool changed = true;
-    int iteration = 0;
-    while (changed && iteration < kMaxIterations) {
+    while (changed) {
         changed = false;
-        ++iteration;
 
         for (llvm::Instruction* instruction : instructions) {
+            current_write = instruction;
             switch (instruction->getOpcode()) {
             // Арифметика, побитовые операции, сравнения, агрегаты, указатели.
             // Метка переносится, если секретен любой операнд.
@@ -226,14 +281,8 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::ShuffleVector:
             case llvm::Instruction::ExtractValue:
             case llvm::Instruction::InsertValue: {
-                bool secret = false;
-                for (unsigned i = 0; i < instruction->getNumOperands(); ++i) {
-                    if (is_secret(instruction->getOperand(i))) {
-                        secret = true;
-                        break;
-                    }
-                }
-                if (secret && mark_secret(instruction))
+                if (const bool secret = std::any_of(instruction->op_begin(), instruction->op_end(), is_secret);
+                    secret && mark_secret(instruction))
                     changed = true;
                 break;
             }
@@ -258,18 +307,19 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
 
             // select: учитываются условие и оба выбираемых значения.
             case llvm::Instruction::Select: {
-                bool secret = is_secret(instruction->getOperand(0)) ||
-                              is_secret(instruction->getOperand(1)) || is_secret(instruction->getOperand(2));
-                if (secret && mark_secret(instruction))
+                if (const bool secret = is_secret(instruction->getOperand(0)) ||
+                                        is_secret(instruction->getOperand(1)) ||
+                                        is_secret(instruction->getOperand(2));
+                    secret && mark_secret(instruction))
                     changed = true;
                 break;
             }
 
             case llvm::Instruction::Load: {
-                const llvm::Value* address = instruction->getOperand(0);
                 // Чтение по секретному адресу даёт значение, зависящее от секрета,
                 // даже если содержимое внешней памяти за пределами модели.
-                if ((is_secret(address) || is_tainted_object(address)) && mark_secret(instruction)) {
+                if (const llvm::Value* address = instruction->getOperand(0);
+                    (is_secret(address) || is_tainted_object(address)) && mark_secret(instruction)) {
                     changed = true;
                 }
                 break;
@@ -277,8 +327,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
 
             case llvm::Instruction::Store: {
                 const llvm::Value* address = instruction->getOperand(1);
-                const llvm::Value* stored = instruction->getOperand(0);
-                if (is_secret(stored) && taint_object(address))
+                if (const llvm::Value* stored = instruction->getOperand(0); is_secret(stored) && taint_object(address))
                     changed = true;
                 // Запись по секретному адресу внутри локального объекта также
                 // делает весь объект секретным.
@@ -290,10 +339,9 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::Call:
             case llvm::Instruction::Invoke:
             case llvm::Instruction::CallBr: {
-                auto* call = llvm::dyn_cast<llvm::CallBase>(instruction);
-                if (call == nullptr)
+                if (auto* call = llvm::dyn_cast<llvm::CallBase>(instruction); call == nullptr) {
                     break;
-                if (call->isInlineAsm()) {
+                } else if (call->isInlineAsm()) {
                     // Барьер сохраняет секретность входа на выходе и может записать
                     // секрет в переданные локальные объекты.
                     if (has_secret_input(*call)) {
@@ -310,9 +358,24 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                 } else if (llvm::isa<llvm::AnyMemIntrinsic>(call)) {
                     if (handle_memory_intrinsic(*call))
                         changed = true;
-                } else if (has_secret_input(*call) && mark_secret(call)) {
-                    // Неизвестный вызов консервативно заражает возвращаемое значение.
-                    changed = true;
+                } else if (const auto access = masked_access(*call)) {
+                    if (access->store) {
+                        if (has_secret_input(*call) && taint_object(access->address))
+                            changed = true;
+                    } else if (has_secret_input(*call) && mark_secret(call)) {
+                        changed = true;
+                    }
+                } else if (has_secret_input(*call)) {
+                    if (mark_secret(call))
+                        changed = true;
+                    if (const auto state = states.find(call->getCalledFunction()); state != states.end()) {
+                        for (unsigned index = 0; index < call->getCalledFunction()->arg_size(); ++index) {
+                            if (!state->second.written_parameters.contains(index))
+                                continue;
+                            if (!call->paramHasAttr(index, llvm::Attribute::ByVal) && taint_object(call->getArgOperand(index)))
+                                changed = true;
+                        }
+                    }
                 }
                 break;
             }
@@ -324,24 +387,34 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
         }
     }
 
-    if (changed) {
-        add_record(RecordType::Constraint, Kind::AnalysisLimit, nullptr,
-                   "Достигнут предел итераций (" + std::to_string(kMaxIterations) +
-                       "); неподвижная точка не подтверждена");
-    }
-
     // --- Сбор находок и ограничений --------------------------------------------
 
+    const llvm::LoopInfo loops{llvm::DominatorTree(fn)};
     for (llvm::BasicBlock& block : fn) {
         for (llvm::Instruction& instruction : block) {
             switch (instruction.getOpcode()) {
+            case llvm::Instruction::Alloca: {
+                const auto& allocation = llvm::cast<llvm::AllocaInst>(instruction);
+                if (is_secret(allocation.getArraySize()))
+                    add_record(RecordType::Finding, Kind::SecretAllocationSize, &instruction,
+                               "Размер выделения стека зависит от секрета");
+                break;
+            }
             case llvm::Instruction::CondBr: {
-                if (auto* branch = llvm::dyn_cast<llvm::CondBrInst>(&instruction)) {
-                    if (is_secret(branch->getCondition())) {
-                        add_record(RecordType::Finding, Kind::SecretBranch, &instruction,
-                                   "Условие условного перехода зависит от секрета");
-                    }
+                if (auto* branch = llvm::dyn_cast<llvm::CondBrInst>(&instruction);
+                    branch && is_secret(branch->getCondition())) {
+                    add_record(RecordType::Finding, Kind::SecretBranch, &instruction,
+                               loops.getLoopFor(&block) && loops.getLoopFor(&block)->isLoopExiting(&block)
+                                       ? "Условие выхода из цикла зависит от секрета"
+                                       : "Условие условного перехода зависит от секрета");
                 }
+                break;
+            }
+
+            case llvm::Instruction::Select: {
+                if (is_secret(instruction.getOperand(0)))
+                    add_record(RecordType::Finding, Kind::SecretSelect, &instruction,
+                               "Условие выбора значения зависит от секрета");
                 break;
             }
 
@@ -362,6 +435,16 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             }
 
             case llvm::Instruction::Store: {
+                const auto* stored = instruction.getOperand(0);
+                if (is_secret(stored) || is_tainted_object(stored)) {
+                    for (const auto* base : base_objects(instruction.getOperand(1))) {
+                        if (llvm::isa<llvm::GlobalVariable>(base)) {
+                            add_record(RecordType::Finding, Kind::SecretOutput, &instruction,
+                                       "Секрет записывается в глобальную память");
+                            break;
+                        }
+                    }
+                }
                 if (const llvm::Value* address = instruction.getOperand(1); is_secret(address)) {
                     add_record(RecordType::Finding, Kind::SecretAddress, &instruction,
                                "Адрес записи зависит от секрета");
@@ -378,16 +461,19 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::Call:
             case llvm::Instruction::Invoke:
             case llvm::Instruction::CallBr: {
-                auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
-                if (call == nullptr)
+                if (auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction); call == nullptr) {
                     break;
-                if (call->isInlineAsm()) {
+                } else if (call->isInlineAsm()) {
                     add_record(RecordType::Constraint, Kind::InlineAsm, call,
                                "Обнаружен произвольный inline assembly");
                 } else if (is_expect(*call) || is_debug_intrinsic(*call)) {
                     // Без ограничений.
                 } else if (llvm::isa<llvm::AnyMemIntrinsic>(call)) {
                     const unsigned address_count = llvm::isa<llvm::AnyMemSetInst>(call) ? 1 : 2;
+                    if (is_secret(call->getArgOperand(2))) {
+                        add_record(RecordType::Finding, Kind::SecretMemoryLength, call,
+                                   "Длина операции с памятью зависит от секрета");
+                    }
                     if (is_secret(call->getArgOperand(2)) && !is_local_object(call->getArgOperand(0))) {
                         add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, call,
                                    "Запись во внешнюю память с секретной длиной не моделируется");
@@ -400,7 +486,56 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                             break;
                         }
                     }
-                } else if (has_secret_input(*call)) {
+                } else if (const auto access = masked_access(*call)) {
+                    if (is_secret(access->mask))
+                        add_record(RecordType::Finding, Kind::SecretMask, call,
+                                   "Маска доступа к памяти зависит от секрета");
+                    if (is_secret(access->address))
+                        add_record(RecordType::Finding, Kind::SecretAddress, call,
+                                   "Адрес векторного обращения к памяти зависит от секрета");
+                } else if (auto* callee = call->getCalledFunction(); callee && !callee->isDeclaration()) {
+                    for (unsigned i = 0; i < callee->arg_size(); ++i) {
+                        const llvm::Value* arg = call->getArgOperand(i);
+                        const bool secret_value = is_secret(arg);
+                        const bool tainted_memory = is_tainted_object(arg);
+                        if (secret_value || tainted_memory)
+                            schedule_call(*callee, i, secret_value, tainted_memory);
+                    }
+                } else {
+                    auto name = called_name(*call);
+                    // Явные имена символов Darwin могут иметь вид "\01_write".
+                    if (name.consume_front("\01") && fn.getParent()->getDataLayout().getGlobalPrefix() == '_')
+                        name.consume_front("_");
+                    if (name == "malloc" || name == "calloc" || name == "realloc") {
+                        const unsigned count = name == "malloc" ? 1 : 2;
+                        if (call->arg_size() == count &&
+                            ((name != "realloc" && is_secret(call->getArgOperand(0))) ||
+                             (count == 2 && is_secret(call->getArgOperand(1)))))
+                            add_record(RecordType::Finding, Kind::SecretAllocationSize, call,
+                                       "Размер выделения памяти зависит от секрета");
+                    }
+                    if (name == "write" && call->arg_size() == 3) {
+                        if (is_tainted_object(call->getArgOperand(1)))
+                            add_record(RecordType::Finding, Kind::SecretOutput, call,
+                                       "write выводит содержимое секретного буфера (аргумент 1)");
+                        if (is_secret(call->getArgOperand(2)))
+                            add_record(RecordType::Finding, Kind::SecretOutputLength, call,
+                                       "Длина вывода write зависит от секрета (аргумент 2)");
+                    }
+                    if (name == "printf" || name == "fprintf" || name == "syslog") {
+                        const unsigned format = name == "printf" ? 0 : 1;
+                        for (unsigned i = format; i < call->arg_size(); ++i) {
+                            const auto* arg = call->getArgOperand(i);
+                            if (is_secret(arg) || is_tainted_object(arg))
+                                add_record(RecordType::Finding, Kind::SecretOutput, call,
+                                           name.str() + ": секретный аргумент вывода " + std::to_string(i));
+                        }
+                    }
+                    if (call->isIndirectCall() && is_secret(call->getCalledOperand()))
+                        add_record(RecordType::Finding, Kind::SecretIndirectCall, call,
+                                   "Адрес вызываемой функции зависит от секрета");
+                    if (!has_secret_input(*call))
+                        break;
                     add_record(RecordType::Constraint, Kind::UnknownCall, call,
                                "Неизвестный вызов: побочные эффекты и возвращаемое "
                                "значение не моделируются; секретные входы "
@@ -415,6 +550,75 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
         }
     }
 
+    for (llvm::Instruction* instruction : instructions) {
+        if (const auto* buffer = llvm::dyn_cast<llvm::AllocaInst>(instruction);
+            buffer && buffer_writes.contains(buffer)) {
+            for (const auto* exit : uncleared_returns(*buffer, buffer_writes.at(buffer)))
+                add_record(RecordType::Finding, Kind::UnclearedBuffer, exit,
+                           "При выходе возможны неочищенные данные: " + dump_instruction(buffer));
+        }
+    }
+    return records;
+}
+
+} // namespace
+
+AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
+    AnalysisResult result;
+    result.function_name = fn.getName().str();
+    if (secret_arg >= fn.arg_size())
+        return result;
+
+    std::unordered_map<llvm::Function*, FunctionAnalysis> states;
+    std::vector<llvm::Function*> functions;
+    std::vector<llvm::Function*> pending;
+
+    auto schedule_call = [&states, &functions, &pending](llvm::Function& callee, unsigned index,
+                                                        bool secret_value, bool tainted_memory) {
+        auto [entry, added] = states.try_emplace(&callee);
+        if (added)
+            functions.push_back(&callee);
+
+        FunctionAnalysis& state = entry->second;
+        const llvm::Argument* argument = callee.getArg(index);
+        const bool new_secret = secret_value && state.secret_arguments.insert(argument).second;
+        const bool new_taint = tainted_memory && state.tainted_arguments.insert(argument).second;
+        if ((new_secret || new_taint) && !state.queued) {
+            state.queued = true;
+            pending.push_back(&callee);
+        }
+    };
+
+    schedule_call(fn, secret_arg, true, false);
+    // Повторяем анализ при новых входных метках или эффектах записи у вызываемых функций.
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        llvm::Function* function = pending[i];
+        FunctionAnalysis& state = states.at(function);
+        state.queued = false;
+        const auto previous_writes = state.written_parameters.size();
+        auto visit_call = [&schedule_call, &states, function](llvm::Function& callee, unsigned index,
+                                                              bool secret_value, bool tainted_memory) {
+            schedule_call(callee, index, secret_value, tainted_memory);
+            auto& callers = states.at(&callee).callers;
+            if (std::find(callers.begin(), callers.end(), function) == callers.end())
+                callers.push_back(function);
+        };
+        state.records = analyze_body(*function, state.secret_arguments, state.tainted_arguments,
+                                    state.written_parameters, states, visit_call);
+        if (state.written_parameters.size() != previous_writes) {
+            for (auto* caller : state.callers) {
+                if (auto& queued = states.at(caller).queued; !queued) {
+                    queued = true;
+                    pending.push_back(caller);
+                }
+            }
+        }
+    }
+
+    for (llvm::Function* function : functions) {
+        for (Record& record : states.at(function).records)
+            result.records.push_back(std::move(record));
+    }
     return result;
 }
 

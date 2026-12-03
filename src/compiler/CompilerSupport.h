@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/Module.h>
 
 namespace kga {
@@ -18,7 +19,7 @@ struct LoadOutcome {
 // Загружает текстовый LLVM IR из файла `ir_path` (поддерживаются пути с
 // пробелами). Проверяет читаемость файла и корректность IR. При ошибке
 // возвращает ok=false и понятную диагностику.
-LoadOutcome load_module(const std::string& ir_path);
+LoadOutcome load_module(const llvm::StringRef ir_path);
 
 // Находит функцию `fn_name` и проверяет, что у неё есть тело, а аргумент
 // `secret_arg` (с нуля) существует и имеет целочисленный тип.

@@ -22,7 +22,7 @@ void AnalysisResult::append_record(const Record& record) {
   records.push_back(record);
 }
 
-std::string kind_to_string(Kind kind) {
+llvm::StringRef kind_to_string(Kind kind) {
   switch (kind) {
     case Kind::SecretBranch:
       return "secret_branch";
@@ -30,14 +30,28 @@ std::string kind_to_string(Kind kind) {
       return "secret_switch";
     case Kind::SecretAddress:
       return "secret_address";
+    case Kind::SecretSelect:
+      return "secret_select";
+    case Kind::SecretIndirectCall:
+      return "secret_indirect_call";
+    case Kind::SecretMemoryLength:
+      return "secret_memory_length";
+    case Kind::UnclearedBuffer:
+      return "uncleared_buffer";
+    case Kind::SecretOutput:
+      return "secret_output";
+    case Kind::SecretOutputLength:
+      return "secret_output_length";
+    case Kind::SecretMask:
+      return "secret_mask";
+    case Kind::SecretAllocationSize:
+      return "secret_allocation_size";
     case Kind::UnknownCall:
       return "unknown_call";
     case Kind::InlineAsm:
       return "inline_asm";
     case Kind::UnsupportedMemoryAccess:
       return "unsupported_memory_access";
-    case Kind::AnalysisLimit:
-      return "analysis_limit";
   }
   return "unknown";
 }

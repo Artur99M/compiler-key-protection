@@ -1,5 +1,6 @@
 # Библиотека ядра анализа: загрузка, распространение меток, отчёт.
 add_library(keyguard_core
+    analysis/Cleanup.cpp
     analysis/Analysis.cpp
     analysis/AnalysisResult.cpp
     compiler/CompilerSupport.cpp
@@ -38,9 +39,10 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR} ${LLVM_INCLUDE_DIRS})
     target_link_libraries(test-analysis PRIVATE
         keyguard_core GTest::GTest GTest::Main)
-    add_test(NAME test-analysis COMMAND test-analysis)
-    set_tests_properties(test-analysis PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    include(GoogleTest)
+    gtest_discover_tests(test-analysis
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        NO_PRETTY_VALUES)
 
     add_executable(test-reporting ../tests/test_reporting.cpp)
     target_compile_definitions(test-reporting PRIVATE ${LLVM_DEFINITIONS_LIST})

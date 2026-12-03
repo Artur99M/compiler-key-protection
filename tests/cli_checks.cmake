@@ -41,3 +41,6 @@ file(SHA256 "${input_copy}" actual_hash)
 if(NOT actual_hash STREQUAL expected_hash)
     message(FATAL_ERROR "Input IR was overwritten")
 endif()
+
+check_cli(0 "secret_mask: 1" "${KG_SOURCE_DIR}/examples/masked_access.ll"
+    --function read_lanes --secret-arg 0)
