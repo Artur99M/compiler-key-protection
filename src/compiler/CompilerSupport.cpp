@@ -18,7 +18,7 @@ LoadOutcome load_module(const std::string& ir_path) {
     // Проверяем читаемость файла до обращения к LLVM, чтобы дать понятную
     // диагностику для несуществующего или недоступного пути.
     if (std::ifstream input(ir_path, std::ios::binary); !input.good()) {
-        outcome.error = "Не удалось открыть файл: " + ir_path;
+        outcome.error = "Could not open file: " + ir_path;
         return outcome;
     }
 
@@ -32,13 +32,13 @@ LoadOutcome load_module(const std::string& ir_path) {
         llvm::raw_string_ostream stream(text);
         diagnostic.print(nullptr, stream);
         stream.flush();
-        outcome.error = "Не удалось разобрать LLVM IR: " + text;
+        outcome.error = "Could not parse LLVM IR: " + text;
         return outcome;
     }
 
     // Дополнительная проверка корректности модуля.
     if (llvm::verifyModule(*module, &llvm::errs())) {
-        outcome.error = "Модуль не прошёл проверку корректности LLVM: " + ir_path;
+        outcome.error = "Module failed LLVM validity check: " + ir_path;
         return outcome;
     }
 
@@ -50,13 +50,14 @@ LoadOutcome load_module(const std::string& ir_path) {
 
 bool validate_function(llvm::Function& fn, unsigned secret_arg, std::string& error) {
     if (fn.isDeclaration()) {
-        error = "Функция «" + fn.getName().str() + "» объявлена, но не имеет тела.";
+        error = "Function '" + fn.getName().str() + "' is declared but has no body.";
         return false;
     }
 
     if (const auto arg_count = fn.arg_size(); secret_arg >= arg_count) {
-        error = "Функция «" + fn.getName().str() + "» имеет " + std::to_string(arg_count) +
-                " аргументов, а запрошен номер " + std::to_string(secret_arg) + " (нумерация с нуля).";
+        error = "Function '" + fn.getName().str() + "' has " + std::to_string(arg_count) +
+                " arguments, but index " + std::to_string(secret_arg) +
+                " was requested (zero-based).";
         return false;
     }
 
@@ -65,8 +66,8 @@ bool validate_function(llvm::Function& fn, unsigned secret_arg, std::string& err
         llvm::raw_string_ostream stream(type_name);
         type->print(stream);
         stream.flush();
-        error = "Аргумент №" + std::to_string(secret_arg) + " функции «" + fn.getName().str() +
-                "» не является целочисленным: " + type_name;
+        error = "Argument #" + std::to_string(secret_arg) + " of function '" +
+                fn.getName().str() + "' is not an integer: " + type_name;
         return false;
     }
 

@@ -6,23 +6,23 @@
 
 namespace kga {
 
-// Результат загрузки модуля. При неудаче сообщение об ошибке (на русском),
+// Результат загрузки модуля. При неудаче задаётся сообщение об ошибке,
 // а указатели остаются пустыми.
 struct LoadOutcome {
   bool ok = false;
-  std::string error;                 // причина неудачи (русский текст)
+  std::string error;                 // причина неудачи
   std::unique_ptr<llvm::LLVMContext> context;
   std::unique_ptr<llvm::Module> module;
 };
 
 // Загружает текстовый LLVM IR из файла `ir_path` (поддерживаются пути с
 // пробелами). Проверяет читаемость файла и корректность IR. При ошибке
-// возвращает ok=false и понятную диагностику.
+// возвращает ok=false с понятной диагностикой.
 LoadOutcome load_module(const std::string& ir_path);
 
 // Находит функцию `fn_name` и проверяет, что у неё есть тело, а аргумент
 // `secret_arg` (с нуля) существует и имеет целочисленный тип.
-// Возвращает false и понятную диагностику при нарушении любого условия.
+// Возвращает false с понятной диагностикой при нарушении любого условия.
 bool validate_function(llvm::Function& fn, unsigned secret_arg,
                        std::string& error);
 

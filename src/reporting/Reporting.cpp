@@ -40,14 +40,14 @@ std::string csv_escape(const std::string& field) {
 }
 
 void print_console_summary(const AnalysisResult& result) {
-    llvm::outs() << "Модуль: " << result.module_name << "\n";
-    llvm::outs() << "Функция: " << result.function_name << "\n";
-    llvm::outs() << "Секретный аргумент: №" << result.secret_arg << "\n";
+    llvm::outs() << "Module: " << result.module_name << "\n";
+    llvm::outs() << "Function: " << result.function_name << "\n";
+    llvm::outs() << "Secret argument: #" << result.secret_arg << "\n";
 
     if (const auto finding_count = result.findings(); finding_count == 0) {
-        llvm::outs() << "Зависимости не обнаружены в пределах модели анализа.\n";
+        llvm::outs() << "No dependencies detected within the analysis model.\n";
     } else {
-        llvm::outs() << "Найдено секретозависимых операций: " << finding_count << "\n";
+        llvm::outs() << "Secret-dependent operations found: " << finding_count << "\n";
         // Фиксированный порядок классов обеспечивает воспроизводимость сводки.
         const Kind finding_kinds[] = {Kind::SecretBranch, Kind::SecretSwitch, Kind::SecretAddress};
         for (Kind kind : finding_kinds) {
@@ -63,7 +63,7 @@ void print_console_summary(const AnalysisResult& result) {
     }
 
     const auto constraint_count = result.constraints();
-    llvm::outs() << "Ограничений анализа: " << constraint_count << "\n";
+    llvm::outs() << "Analysis constraints: " << constraint_count << "\n";
     if (constraint_count != 0) {
         const Kind constraint_kinds[] = {Kind::UnknownCall, Kind::InlineAsm, Kind::UnsupportedMemoryAccess,
                                          Kind::AnalysisLimit};
@@ -85,7 +85,7 @@ bool write_csv(const AnalysisResult& result, const std::string& csv_path, std::s
     // Бинарный режим и явные CRLF дают одинаковый файл на всех платформах.
     std::ofstream output(csv_path, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!output.is_open()) {
-        error = "Не удалось открыть файл для записи: " + csv_path;
+        error = "Could not open file for writing: " + csv_path;
         return false;
     }
 
@@ -100,14 +100,14 @@ bool write_csv(const AnalysisResult& result, const std::string& csv_path, std::s
                << csv_escape(record.source_file) << ',' << std::to_string(record.source_line) << ','
                << csv_escape(record.description) << kLineEnding;
         if (!output) {
-            error = "Ошибка при записи CSV-файла: " + csv_path;
+            error = "Error writing CSV file: " + csv_path;
             return false;
         }
     }
 
     output.flush();
     if (!output) {
-        error = "Ошибка при записи CSV-файла: " + csv_path;
+        error = "Error writing CSV file: " + csv_path;
         return false;
     }
     return true;

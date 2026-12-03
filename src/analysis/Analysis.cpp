@@ -177,7 +177,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                                     taint_object](llvm::CallBase& call) -> bool {
         const llvm::Value* dest = call.getArgOperand(0);
         const llvm::Value* second = call.getArgOperand(1);
-        // memset takes a fill byte; memcpy and memmove take a source address.
+        // memset принимает байт заполнения; memcpy и memmove — адрес источника.
         const bool secret_source =
             is_secret(second) || (!llvm::isa<llvm::AnyMemSetInst>(call) && is_tainted_object(second));
         const bool secret_range = is_secret(dest) || is_secret(call.getArgOperand(2));
@@ -326,8 +326,8 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
 
     if (changed) {
         add_record(RecordType::Constraint, Kind::AnalysisLimit, nullptr,
-                   "Достигнут предел итераций (" + std::to_string(kMaxIterations) +
-                       "); неподвижная точка не подтверждена");
+                   "Iteration limit reached (" + std::to_string(kMaxIterations) +
+                       "); fixed point not confirmed");
     }
 
     // --- Сбор находок и ограничений --------------------------------------------
@@ -339,7 +339,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                 if (auto* branch = llvm::dyn_cast<llvm::CondBrInst>(&instruction)) {
                     if (is_secret(branch->getCondition())) {
                         add_record(RecordType::Finding, Kind::SecretBranch, &instruction,
-                                   "Условие условного перехода зависит от секрета");
+                                   "Conditional branch condition depends on secret");
                     }
                 }
                 break;
@@ -348,7 +348,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::Switch: {
                 if (is_secret(instruction.getOperand(0))) {
                     add_record(RecordType::Finding, Kind::SecretSwitch, &instruction,
-                               "Выбирающее значение switch зависит от секрета");
+                               "Switch selector depends on secret");
                 }
                 break;
             }
@@ -356,7 +356,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::Load: {
                 if (is_secret(instruction.getOperand(0))) {
                     add_record(RecordType::Finding, Kind::SecretAddress, &instruction,
-                               "Адрес чтения зависит от секрета");
+                               "Read address depends on secret");
                 }
                 break;
             }
@@ -364,13 +364,12 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
             case llvm::Instruction::Store: {
                 if (const llvm::Value* address = instruction.getOperand(1); is_secret(address)) {
                     add_record(RecordType::Finding, Kind::SecretAddress, &instruction,
-                               "Адрес записи зависит от секрета");
+                               "Write address depends on secret");
                 } else if (is_secret(instruction.getOperand(0)) && !is_local_object(address)) {
                     // Запись секретного значения по публичному внешнему адресу:
                     // модель памяти это не уточняет.
                     add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, &instruction,
-                               "Запись секретного значения во внешнюю память не "
-                               "моделируется");
+                               "Storing a secret value to external memory is not modeled");
                 }
                 break;
             }
@@ -383,28 +382,27 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                     break;
                 if (call->isInlineAsm()) {
                     add_record(RecordType::Constraint, Kind::InlineAsm, call,
-                               "Обнаружен произвольный inline assembly");
+                               "Arbitrary inline assembly detected");
                 } else if (is_expect(*call) || is_debug_intrinsic(*call)) {
                     // Без ограничений.
                 } else if (llvm::isa<llvm::AnyMemIntrinsic>(call)) {
                     const unsigned address_count = llvm::isa<llvm::AnyMemSetInst>(call) ? 1 : 2;
                     if (is_secret(call->getArgOperand(2)) && !is_local_object(call->getArgOperand(0))) {
                         add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, call,
-                                   "Запись во внешнюю память с секретной длиной не моделируется");
+                                   "Writing to external memory with a secret length is not modeled");
                     }
                     for (unsigned i = 0; i < address_count; ++i) {
                         if (is_secret(call->getArgOperand(i))) {
                             add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, call,
-                                       "Секретный адрес в операции llvm.mem* не "
-                                       "моделируется как отдельная находка адреса");
+                                       "Secret address in an llvm.mem* operation is not modeled "
+                                       "as a separate address finding");
                             break;
                         }
                     }
                 } else if (has_secret_input(*call)) {
                     add_record(RecordType::Constraint, Kind::UnknownCall, call,
-                               "Неизвестный вызов: побочные эффекты и возвращаемое "
-                               "значение не моделируются; секретные входы "
-                               "консервативно заражают результат");
+                               "Unknown call: side effects and return value are not modeled; "
+                               "secret inputs conservatively taint the result");
                 }
                 break;
             }
