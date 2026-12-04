@@ -107,6 +107,29 @@ build/src/keyguard-analyze build/boundaries.ll --function clean_on_every_exit --
 build/src/keyguard-analyze examples/masked_access.ll --function read_lanes --secret-arg 0
 ```
 
+С флагом `--check-cleanup` находка `uncleared_buffer` даёт код завершения 2.
+CTest компилирует `examples/cleanup_comparison.c` и проверяет функцию
+`cleanup_comparison`: при `-O0` ожидается код 0 и подтверждённое обнуление,
+при `-O3` — код 2 и запись `uncleared_buffer` в отчёте.
+
+### Сравнение LLVM IR при оптимизации
+
+Сценарий на Python 3 собирает один исходник с `-O0`, `-O2` и `-O3`,
+затем проверяет одну и ту же функцию и секретный аргумент во всех трёх модулях.
+Укажите Clang из установки LLVM анализатора и новый каталог для результатов.
+
+```sh
+python3 tools/compare_ir.py examples/cleanup_comparison.c \
+  --function cleanup_comparison --secret-arg 0 --clang "$(brew --prefix llvm)/bin/clang" \
+  --analyzer build/src/keyguard-analyze --output build/compare-example
+```
+
+В каталоге появятся три пары `.ll` и `.csv`, версия Clang и параметры запуска
+в `run.txt`, а также таблица `summary.csv`. Для второго примера укажите
+`--function public_overwrite` и другой каталог. Находки группируются по функции,
+виду и доступной исходной строке. Числа показывают разницу относительно `-O0`.
+Подробные отчёты содержат сами инструкции и ограничения модели.
+
 ### Примеры очистки буфера
 
 Примеры очистки в `examples/` заполняют общий тестовый буфер из 32 байтов

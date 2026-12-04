@@ -6,8 +6,13 @@
 
 namespace kga {
 
-// Обычные выходы, достижимые с незатёртыми байтами локального буфера.
-std::vector<const llvm::ReturnInst*> uncleared_returns(
+// Состояние диапазонов, в которые на данном пути записывался секрет.
+enum class Residue { Unseen, Zero, Public, Secret };
+struct CleanupPoint {
+    const llvm::Instruction* instruction;
+    Residue residue;
+};
+std::vector<CleanupPoint> check_cleanup(
     const llvm::AllocaInst& buffer, llvm::ArrayRef<const llvm::Instruction*> writes);
 
 }

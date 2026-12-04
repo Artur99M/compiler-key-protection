@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
         llvm::errs() << "Error: " << validation_error << "\n";
         return 1;
     } else {
-        result = kga::analyze_function(*function, *options.secret_arg);
+        result = kga::analyze_function(*function, *options.secret_arg, options.cleanup_details);
     }
     result.module_name = options.input_path.str();
     result.secret_arg = *options.secret_arg;
@@ -64,5 +64,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (options.check_cleanup) {
+        for (const auto& record : result.records) {
+            if (record.type == kga::RecordType::Finding && record.kind == kga::Kind::UnclearedBuffer)
+                return 2;
+        }
+    }
     return 0;
 }

@@ -135,7 +135,7 @@ std::vector<Record> analyze_body(
     llvm::Function& fn, ValueSet secret_values, ValueSet tainted_objects,
     std::unordered_set<unsigned>& written_parameters,
     const std::unordered_map<llvm::Function*, FunctionAnalysis>& states,
-    llvm::function_ref<void(llvm::Function&, unsigned, bool, bool)> schedule_call) {
+    llvm::function_ref<void(llvm::Function&, unsigned, bool, bool)> schedule_call, bool cleanup_details) {
     std::vector<Record> records;
 
     std::vector<llvm::Instruction*> instructions;
@@ -551,9 +551,23 @@ std::vector<Record> analyze_body(
     for (llvm::Instruction* instruction : instructions) {
         if (const auto* buffer = llvm::dyn_cast<llvm::AllocaInst>(instruction);
             buffer && buffer_writes.contains(buffer)) {
-            for (const auto* exit : uncleared_returns(*buffer, buffer_writes.at(buffer)))
-                add_record(RecordType::Finding, Kind::UnclearedBuffer, exit,
-                           "Data may remain uncleared on return: " + dump_instruction(buffer));
+            Residue worst = Residue::Unseen;
+            for (const auto& point : check_cleanup(*buffer, buffer_writes.at(buffer))) {
+                worst = std::max(worst, point.residue);
+                if (point.residue == Residue::Secret)
+                    add_record(RecordType::Finding, Kind::UnclearedBuffer, point.instruction,
+                               "Data may remain uncleared: " + dump_instruction(buffer));
+            }
+            if (cleanup_details) {
+                llvm::StringRef status = "unknown";
+                switch (worst) {
+                case Residue::Secret: status = "secret"; break;
+                case Residue::Public: status = "public_overwrite"; break;
+                case Residue::Zero: status = "zeroed"; break;
+                case Residue::Unseen: break;
+                }
+                add_record(RecordType::Observation, Kind::BufferCleanup, buffer, status);
+            }
         }
     }
     return records;
@@ -561,7 +575,7 @@ std::vector<Record> analyze_body(
 
 } // анонимное пространство имён
 
-AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
+AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg, bool cleanup_details) {
     AnalysisResult result;
     result.function_name = fn.getName().str();
     if (secret_arg >= fn.arg_size())
@@ -602,7 +616,7 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
                 callers.push_back(function);
         };
         state.records = analyze_body(*function, state.secret_arguments, state.tainted_arguments,
-                                    state.written_parameters, states, visit_call);
+                                    state.written_parameters, states, visit_call, cleanup_details);
         if (state.written_parameters.size() != previous_writes) {
             for (auto* caller : state.callers) {
                 if (auto& queued = states.at(caller).queued; !queued) {

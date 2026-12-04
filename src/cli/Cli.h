@@ -15,6 +15,8 @@ struct Options {
     llvm::StringRef function_name;
     std::optional<unsigned> secret_arg;
     std::optional<llvm::StringRef> csv_path;
+    bool check_cleanup = false;
+    bool cleanup_details = false;
     bool show_help = false;
 };
 

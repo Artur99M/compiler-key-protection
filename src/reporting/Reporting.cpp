@@ -83,7 +83,8 @@ bool write_csv(const AnalysisResult& result, llvm::StringRef csv_path, std::stri
                << kLineEnding;
 
         for (const Record& record : result.records) {
-            const llvm::StringRef record_type = record.type == RecordType::Finding ? "finding" : "constraint";
+            const llvm::StringRef record_type = record.type == RecordType::Observation ? "observation" :
+                                                record.type == RecordType::Finding ? "finding" : "constraint";
             output << csv_escape(record_type) << ',' << csv_escape(record.function) << ','
                    << csv_escape(kind_to_string(record.kind)) << ',' << csv_escape(record.instruction) << ','
                    << csv_escape(record.source_file) << ',' << record.source_line << ','

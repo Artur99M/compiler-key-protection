@@ -8,7 +8,7 @@
 
 namespace kga {
 
-enum class RecordType { Finding, Constraint };
+enum class RecordType { Finding, Constraint, Observation };
 
 enum class Kind {
   SecretBranch,                // секретозависимое условие условного перехода (br)
@@ -18,6 +18,7 @@ enum class Kind {
   SecretIndirectCall,
   SecretMemoryLength,
   UnclearedBuffer,
+  BufferCleanup,
   SecretOutput,
   SecretOutputLength,
   SecretMask,

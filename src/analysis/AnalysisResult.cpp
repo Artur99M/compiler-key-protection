@@ -38,6 +38,8 @@ llvm::StringRef kind_to_string(Kind kind) {
       return "secret_memory_length";
     case Kind::UnclearedBuffer:
       return "uncleared_buffer";
+    case Kind::BufferCleanup:
+      return "buffer_cleanup";
     case Kind::SecretOutput:
       return "secret_output";
     case Kind::SecretOutputLength:

@@ -15,6 +15,8 @@ void print_help() {
               << "  input.ll               Path to textual LLVM IR (required)\n"
               << "  --function <name>      Function to analyze\n"
               << "  --secret-arg <N>       Secret argument index (zero-based)\n"
+              << "  --check-cleanup          Exit with status 2 on an uncleared_buffer finding\n"
+              << "  --cleanup-details      Include per-buffer cleanup observations in CSV\n"
               << "  --csv <path>           Write findings and constraints to CSV\n"
               << "  --help, -h             Show this help\n"
               << "A value option can also be written as --function=name.\n";
@@ -48,6 +50,14 @@ std::string parse_cli(const std::vector<llvm::StringRef>& args, Options& options
             return {};
         }
 
+        if (arg == "--check-cleanup") {
+            options.check_cleanup = true;
+            continue;
+        }
+        if (arg == "--cleanup-details") {
+            options.cleanup_details = true;
+            continue;
+        }
         if (!arg.starts_with("--")) {
             if (!options.input_path.empty()) {
                 return ("Multiple input files: " + arg).str();

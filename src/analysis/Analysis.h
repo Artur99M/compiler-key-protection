@@ -10,6 +10,6 @@ namespace kga {
 // и прямых вызовов, которым передаётся секретный вход.
 // Возвращает результат: набор находок (секретозависимые переходы и адреса) и
 // ограничений (неизвестные вызовы, ассемблерные вставки, неподдерживаемая память).
-AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg);
+AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg, bool cleanup_details = false);
 
 }  // пространство имён kga
