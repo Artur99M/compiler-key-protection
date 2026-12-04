@@ -11,9 +11,20 @@ import subprocess
 LEVELS = ("O0", "O2", "O3")
 
 
-def analyze(analyzer, ir, report, function, argument):
-    subprocess.run([analyzer, ir, "--function", function, "--secret-arg", str(argument),
-                    "--cleanup-details", "--csv", report], check=True)
+def compile_ir(clang, source, level, ir):
+    subprocess.run([clang, "-" + level, "-gline-tables-only", "-fno-discard-value-names",
+                    "-S", "-emit-llvm", source, "-o", ir], check=True)
+
+
+def analyze(analyzer, ir, report, function, argument, *, cleanup_exit=None):
+    command = [analyzer, ir, "--function", function, "--secret-arg", str(argument),
+               "--cleanup-details", "--csv", report]
+    if cleanup_exit is not None:
+        command.append("--check-cleanup")
+    result = subprocess.run(command)
+    expected_exit = 0 if cleanup_exit is None else cleanup_exit
+    if result.returncode != expected_exit:
+        raise RuntimeError(f"{ir} ({function}): expected exit {expected_exit}, got {result.returncode}")
     with report.open(newline="", encoding="utf-8") as stream:
         return list(csv.DictReader(stream))
 
@@ -66,8 +77,7 @@ def main():
     reports = {}
     for level in LEVELS:
         ir = args.output / f"{level}.ll"
-        subprocess.run([args.clang, "-" + level, "-gline-tables-only", "-fno-discard-value-names",
-                        "-S", "-emit-llvm", args.source, "-o", ir], check=True)
+        compile_ir(args.clang, args.source, level, ir)
         reports[level] = analyze(args.analyzer, ir, ir.with_suffix(".csv"), args.function, args.secret_arg)
     with (args.output / "summary.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)

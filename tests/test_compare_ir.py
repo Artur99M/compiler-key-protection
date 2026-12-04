@@ -1,5 +1,6 @@
 """Проверки очистки на фиксированном IR и полного прогона Clang."""
 
+import argparse
 import csv
 from pathlib import Path
 import subprocess
@@ -10,10 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.dont_write_bytecode = True
-from compare_ir import analyze, compare
-
-ANALYZER, CLANG = sys.argv[1:]
-sys.argv[1:] = []
+from compare_ir import analyze, compare, compile_ir
 
 HEADER = """
 declare void @llvm.lifetime.end.p0(ptr)
@@ -82,8 +80,9 @@ done:
                 if endpoint:
                     self.assertIn(endpoint, findings[0])
 
-    @unittest.skipUnless(CLANG and not CLANG.endswith("-NOTFOUND"), "Clang недоступен")
     def test_compiler_run(self):
+        if not CLANG or CLANG.endswith("-NOTFOUND"):
+            self.skipTest("Clang недоступен")
         output = self.directory / "comparison"
         subprocess.run([sys.executable, ROOT / "tools/compare_ir.py", ROOT / "examples/cleanup_comparison.c",
                         "--function", "cleanup_comparison", "--secret-arg", "0", "--clang", CLANG,
@@ -95,5 +94,33 @@ done:
             self.assertTrue(any(row["O0"] == "zeroed" for row in csv.DictReader(stream)))
 
 
+def check_cleanup(source, function, level, expected_state):
+    expected_finding = expected_state == "secret"
+    expected_exit = 2 if expected_finding else 0
+    with tempfile.TemporaryDirectory() as directory:
+        ir = Path(directory) / "example.ll"
+        compile_ir(CLANG, source, level, ir)
+        records = analyze(ANALYZER, ir, ir.with_suffix(".csv"), function, 0,
+                          cleanup_exit=expected_exit)
+
+    rows = [row for row in records if row["function"] == function]
+    states = [row["description"] for row in rows
+              if row["record_type"] == "observation" and row["kind"] == "buffer_cleanup"]
+    uncleared = any(row["record_type"] == "finding" and row["kind"] == "uncleared_buffer"
+                    for row in rows)
+    if states != [expected_state] or uncleared != expected_finding:
+        sys.exit(f"{function} {level}: unexpected cleanup report: {rows}")
+    print(f"{function} {level}: exit {expected_exit}, buffer {expected_state}, uncleared_buffer={uncleared}")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("analyzer")
+    parser.add_argument("clang")
+    parser.add_argument("--check-cleanup", nargs=4, metavar=("SOURCE", "FUNCTION", "LEVEL", "STATE"))
+    args = parser.parse_args()
+    ANALYZER, CLANG = args.analyzer, args.clang
+    if args.check_cleanup:
+        check_cleanup(*args.check_cleanup)
+    else:
+        unittest.main(argv=[sys.argv[0]])
