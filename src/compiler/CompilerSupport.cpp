@@ -20,17 +20,17 @@ LoadOutcome load_module(const llvm::StringRef ir_path) {
         llvm::SMDiagnostic diagnostic;
         if (auto module = llvm::parseIR((*buffer)->getMemBufferRef(), diagnostic, *context); !module) {
             llvm::raw_string_ostream stream(outcome.error);
-            stream << "Не удалось разобрать LLVM IR: ";
+            stream << "Could not parse LLVM IR: ";
             diagnostic.print(nullptr, stream);
         } else if (llvm::verifyModule(*module, &llvm::errs())) {
-            outcome.error = ("Модуль не прошёл проверку корректности LLVM: " + ir_path).str();
+            outcome.error = ("Module failed LLVM validity check: " + ir_path).str();
         } else {
             outcome.ok = true;
             outcome.context = std::move(context);
             outcome.module = std::move(module);
         }
     } else {
-        outcome.error = ("Не удалось открыть файл: " + ir_path + ": " + buffer.getError().message()).str();
+        outcome.error = ("Could not open file: " + ir_path + ": " + buffer.getError().message()).str();
     }
     return outcome;
 }
@@ -38,20 +38,20 @@ LoadOutcome load_module(const llvm::StringRef ir_path) {
 bool validate_function(llvm::Function& fn, unsigned secret_arg, std::string& error) {
     const llvm::StringRef function_name = fn.getName();
     if (fn.isDeclaration()) {
-        error = ("Функция «" + function_name + "» объявлена, но не имеет тела.").str();
+        error = ("Function '" + function_name + "' is declared but has no body.").str();
         return false;
     }
 
     if (const auto arg_count = fn.arg_size(); secret_arg >= arg_count) {
-        error = ("Функция «" + function_name + "» имеет " + llvm::Twine(arg_count) +
-                 " аргументов, а запрошен номер " + llvm::Twine(secret_arg) + " (нумерация с нуля).").str();
+        error = ("Function '" + function_name + "' has " + llvm::Twine(arg_count) +
+                 " arguments, but index " + llvm::Twine(secret_arg) + " was requested (zero-based).").str();
         return false;
     }
 
     if (const auto* type = fn.getArg(secret_arg)->getType(); !type->isIntegerTy()) {
         error.clear();
         llvm::raw_string_ostream stream(error);
-        stream << "Аргумент №" << secret_arg << " функции «" << function_name << "» не является целочисленным: ";
+        stream << "Argument #" << secret_arg << " of function '" << function_name << "' is not an integer: ";
         type->print(stream);
         return false;
     }

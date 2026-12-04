@@ -397,7 +397,7 @@ std::vector<Record> analyze_body(
                 const auto& allocation = llvm::cast<llvm::AllocaInst>(instruction);
                 if (is_secret(allocation.getArraySize()))
                     add_record(RecordType::Finding, Kind::SecretAllocationSize, &instruction,
-                               "Размер выделения стека зависит от секрета");
+                               "Stack allocation size depends on secret");
                 break;
             }
             case llvm::Instruction::CondBr: {
@@ -405,8 +405,8 @@ std::vector<Record> analyze_body(
                     branch && is_secret(branch->getCondition())) {
                     add_record(RecordType::Finding, Kind::SecretBranch, &instruction,
                                loops.getLoopFor(&block) && loops.getLoopFor(&block)->isLoopExiting(&block)
-                                       ? "Условие выхода из цикла зависит от секрета"
-                                       : "Условие условного перехода зависит от секрета");
+                                       ? "Loop exit condition depends on secret"
+                                       : "Conditional branch condition depends on secret");
                 }
                 break;
             }
@@ -414,14 +414,14 @@ std::vector<Record> analyze_body(
             case llvm::Instruction::Select: {
                 if (is_secret(instruction.getOperand(0)))
                     add_record(RecordType::Finding, Kind::SecretSelect, &instruction,
-                               "Условие выбора значения зависит от секрета");
+                               "Select condition depends on secret");
                 break;
             }
 
             case llvm::Instruction::Switch: {
                 if (is_secret(instruction.getOperand(0))) {
                     add_record(RecordType::Finding, Kind::SecretSwitch, &instruction,
-                               "Выбирающее значение switch зависит от секрета");
+                               "Switch selector depends on secret");
                 }
                 break;
             }
@@ -429,7 +429,7 @@ std::vector<Record> analyze_body(
             case llvm::Instruction::Load: {
                 if (is_secret(instruction.getOperand(0))) {
                     add_record(RecordType::Finding, Kind::SecretAddress, &instruction,
-                               "Адрес чтения зависит от секрета");
+                               "Read address depends on secret");
                 }
                 break;
             }
@@ -440,20 +440,19 @@ std::vector<Record> analyze_body(
                     for (const auto* base : base_objects(instruction.getOperand(1))) {
                         if (llvm::isa<llvm::GlobalVariable>(base)) {
                             add_record(RecordType::Finding, Kind::SecretOutput, &instruction,
-                                       "Секрет записывается в глобальную память");
+                                       "Secret is stored in global memory");
                             break;
                         }
                     }
                 }
                 if (const llvm::Value* address = instruction.getOperand(1); is_secret(address)) {
                     add_record(RecordType::Finding, Kind::SecretAddress, &instruction,
-                               "Адрес записи зависит от секрета");
+                               "Write address depends on secret");
                 } else if (is_secret(instruction.getOperand(0)) && !is_local_object(address)) {
                     // Запись секретного значения по публичному внешнему адресу:
                     // модель памяти это не уточняет.
                     add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, &instruction,
-                               "Запись секретного значения во внешнюю память не "
-                               "моделируется");
+                               "Storing a secret value to external memory is not modeled");
                 }
                 break;
             }
@@ -465,34 +464,34 @@ std::vector<Record> analyze_body(
                     break;
                 } else if (call->isInlineAsm()) {
                     add_record(RecordType::Constraint, Kind::InlineAsm, call,
-                               "Обнаружен произвольный inline assembly");
+                               "Arbitrary inline assembly detected");
                 } else if (is_expect(*call) || is_debug_intrinsic(*call)) {
                     // Без ограничений.
                 } else if (llvm::isa<llvm::AnyMemIntrinsic>(call)) {
                     const unsigned address_count = llvm::isa<llvm::AnyMemSetInst>(call) ? 1 : 2;
                     if (is_secret(call->getArgOperand(2))) {
                         add_record(RecordType::Finding, Kind::SecretMemoryLength, call,
-                                   "Длина операции с памятью зависит от секрета");
+                                   "Memory operation length depends on secret");
                     }
                     if (is_secret(call->getArgOperand(2)) && !is_local_object(call->getArgOperand(0))) {
                         add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, call,
-                                   "Запись во внешнюю память с секретной длиной не моделируется");
+                                   "Writing to external memory with a secret length is not modeled");
                     }
                     for (unsigned i = 0; i < address_count; ++i) {
                         if (is_secret(call->getArgOperand(i))) {
                             add_record(RecordType::Constraint, Kind::UnsupportedMemoryAccess, call,
-                                       "Секретный адрес в операции llvm.mem* не "
-                                       "моделируется как отдельная находка адреса");
+                                       "Secret address in an llvm.mem* operation is not modeled "
+                                       "as a separate address finding");
                             break;
                         }
                     }
                 } else if (const auto access = masked_access(*call)) {
                     if (is_secret(access->mask))
                         add_record(RecordType::Finding, Kind::SecretMask, call,
-                                   "Маска доступа к памяти зависит от секрета");
+                                   "Memory access mask depends on secret");
                     if (is_secret(access->address))
                         add_record(RecordType::Finding, Kind::SecretAddress, call,
-                                   "Адрес векторного обращения к памяти зависит от секрета");
+                                   "Vector memory access address depends on secret");
                 } else if (auto* callee = call->getCalledFunction(); callee && !callee->isDeclaration()) {
                     for (unsigned i = 0; i < callee->arg_size(); ++i) {
                         const llvm::Value* arg = call->getArgOperand(i);
@@ -512,15 +511,15 @@ std::vector<Record> analyze_body(
                             ((name != "realloc" && is_secret(call->getArgOperand(0))) ||
                              (count == 2 && is_secret(call->getArgOperand(1)))))
                             add_record(RecordType::Finding, Kind::SecretAllocationSize, call,
-                                       "Размер выделения памяти зависит от секрета");
+                                       "Memory allocation size depends on secret");
                     }
                     if (name == "write" && call->arg_size() == 3) {
                         if (is_tainted_object(call->getArgOperand(1)))
                             add_record(RecordType::Finding, Kind::SecretOutput, call,
-                                       "write выводит содержимое секретного буфера (аргумент 1)");
+                                       "write outputs the contents of a secret buffer (argument 1)");
                         if (is_secret(call->getArgOperand(2)))
                             add_record(RecordType::Finding, Kind::SecretOutputLength, call,
-                                       "Длина вывода write зависит от секрета (аргумент 2)");
+                                       "write output length depends on secret (argument 2)");
                     }
                     if (name == "printf" || name == "fprintf" || name == "syslog") {
                         const unsigned format = name == "printf" ? 0 : 1;
@@ -528,18 +527,17 @@ std::vector<Record> analyze_body(
                             const auto* arg = call->getArgOperand(i);
                             if (is_secret(arg) || is_tainted_object(arg))
                                 add_record(RecordType::Finding, Kind::SecretOutput, call,
-                                           name.str() + ": секретный аргумент вывода " + std::to_string(i));
+                                           name.str() + ": secret output argument " + std::to_string(i));
                         }
                     }
                     if (call->isIndirectCall() && is_secret(call->getCalledOperand()))
                         add_record(RecordType::Finding, Kind::SecretIndirectCall, call,
-                                   "Адрес вызываемой функции зависит от секрета");
+                                   "Call target address depends on secret");
                     if (!has_secret_input(*call))
                         break;
                     add_record(RecordType::Constraint, Kind::UnknownCall, call,
-                               "Неизвестный вызов: побочные эффекты и возвращаемое "
-                               "значение не моделируются; секретные входы "
-                               "консервативно заражают результат");
+                               "Unknown call: side effects and return value are not modeled; "
+                               "secret inputs conservatively taint the result");
                 }
                 break;
             }
@@ -555,7 +553,7 @@ std::vector<Record> analyze_body(
             buffer && buffer_writes.contains(buffer)) {
             for (const auto* exit : uncleared_returns(*buffer, buffer_writes.at(buffer)))
                 add_record(RecordType::Finding, Kind::UnclearedBuffer, exit,
-                           "При выходе возможны неочищенные данные: " + dump_instruction(buffer));
+                           "Data may remain uncleared on return: " + dump_instruction(buffer));
         }
     }
     return records;

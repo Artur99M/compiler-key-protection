@@ -8,7 +8,7 @@
 
 namespace kga {
 
-// Выводит краткий итог анализа в консоль (на русском).
+// Выводит краткий итог анализа в консоль.
 void print_console_summary(const AnalysisResult& result);
 
 // Сохраняет находки и ограничения в CSV-файл по пути `csv_path`.

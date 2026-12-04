@@ -38,7 +38,7 @@ struct Record {
   std::string instruction;   // текстовое представление IR-инструкции
   std::string source_file;   // из отладочной информации, иначе пустая строка
   unsigned source_line = 0;  // из отладочной информации, иначе 0
-  std::string description;   // человекочитаемое описание на русском
+  std::string description;   // человекочитаемое описание
 };
 
 struct AnalysisResult {

@@ -209,5 +209,5 @@ TEST(AnalysisTest, DescribesSecretLoopExitAsBranch) {
     const auto result = kga::analyze_function(*function, 0);
     ASSERT_EQ(result.records.size(), 1u);
     EXPECT_EQ(result.records.front().kind, kga::Kind::SecretBranch);
-    EXPECT_EQ(result.records.front().description, "Условие выхода из цикла зависит от секрета");
+    EXPECT_EQ(result.records.front().description, "Loop exit condition depends on secret");
 }

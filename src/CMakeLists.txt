@@ -3,6 +3,7 @@ add_library(keyguard_core
     analysis/Cleanup.cpp
     analysis/Analysis.cpp
     analysis/AnalysisResult.cpp
+    cli/Cli.cpp
     compiler/CompilerSupport.cpp
     reporting/Reporting.cpp
 )
@@ -30,7 +31,7 @@ if(BUILD_TESTING)
           "-DKG_TEMP_DIR=${CMAKE_BINARY_DIR}/cli-checks"
           -P "${CMAKE_SOURCE_DIR}/tests/cli_checks.cmake")
 
-  # Тесты (GoogleTest) — включаются опцией BUILD_TESTING.
+  # Тесты (GoogleTest) включаются опцией BUILD_TESTING.
   find_package(GTest QUIET)
   if(GTest_FOUND)
     add_executable(test-analysis ../tests/test_analysis.cpp)
@@ -62,6 +63,6 @@ if(BUILD_TESTING)
       endforeach()
     endif()
   else()
-    message(STATUS "GTest не найден — модульные тесты не будут собраны.")
+    message(STATUS "GTest not found - unit tests will not be built.")
   endif()
 endif()

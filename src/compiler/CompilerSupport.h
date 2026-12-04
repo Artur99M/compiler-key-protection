@@ -7,11 +7,11 @@
 
 namespace kga {
 
-// Результат загрузки модуля. При неудаче сообщение об ошибке (на русском),
+// Результат загрузки модуля. При неудаче сообщение об ошибке,
 // а указатели остаются пустыми.
 struct LoadOutcome {
   bool ok = false;
-  std::string error;                 // причина неудачи (русский текст)
+  std::string error;                 // причина неудачи
   std::unique_ptr<llvm::LLVMContext> context;
   std::unique_ptr<llvm::Module> module;
 };
