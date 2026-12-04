@@ -59,4 +59,4 @@ bool validate_function(llvm::Function& fn, unsigned secret_arg, std::string& err
     return true;
 }
 
-} // namespace kga
+} // пространство имён kga

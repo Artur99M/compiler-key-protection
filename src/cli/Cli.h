@@ -9,7 +9,7 @@
 namespace kga {
 
 // Разобранные параметры командной строки для keyguard-analyze.
-// Text fields borrow command-line arguments for the lifetime of main.
+// Строковые поля ссылаются на аргументы командной строки до завершения main.
 struct Options {
     llvm::StringRef input_path;
     llvm::StringRef function_name;
@@ -26,4 +26,4 @@ void print_help();
 // поэтому работает даже без обязательных параметров.
 std::string parse_cli(const std::vector<llvm::StringRef>& args, Options& options);
 
-}  // namespace kga
+}  // пространство имён kga

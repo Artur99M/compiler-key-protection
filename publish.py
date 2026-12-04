@@ -1,4 +1,4 @@
-"""Publish the private course repository and import the issue backlog."""
+"""Публикует приватный репозиторий курсового проекта и импортирует список задач."""
 import argparse
 from pathlib import Path
 import subprocess

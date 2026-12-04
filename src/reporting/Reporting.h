@@ -20,4 +20,4 @@ bool write_csv(const AnalysisResult& result, llvm::StringRef csv_path,
 // Экранирует поле CSV согласно RFC 4180 (кавычки, запятые, переводы строк).
 std::string csv_escape(llvm::StringRef field);
 
-}  // namespace kga
+}  // пространство имён kga

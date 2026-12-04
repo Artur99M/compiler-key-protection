@@ -1,4 +1,4 @@
-; Произвольный inline assembly (пример 12).
+; Произвольная ассемблерная вставка (пример 12).
 ; Ожидаемые записи: constraint inline_asm и finding secret_branch по результату asm.
 define i32 @asm_secret(i32 %secret) {
 entry:

@@ -11,9 +11,9 @@ namespace kga {
 
 namespace {
 
-const char kLineEnding[] = "\r\n"; // RFC 4180
+const char kLineEnding[] = "\r\n"; // Окончание строки по RFC 4180.
 
-} // namespace
+} // анонимное пространство имён
 
 std::string csv_escape(llvm::StringRef field) {
     if (const auto special = field.find_first_of(",\"\n\r"); special == llvm::StringRef::npos)
@@ -100,4 +100,4 @@ bool write_csv(const AnalysisResult& result, llvm::StringRef csv_path, std::stri
     }
 }
 
-} // namespace kga
+} // пространство имён kga

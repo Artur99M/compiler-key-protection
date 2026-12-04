@@ -27,4 +27,4 @@ LoadOutcome load_module(const llvm::StringRef ir_path);
 bool validate_function(llvm::Function& fn, unsigned secret_arg,
                        std::string& error);
 
-}  // namespace kga
+}  // пространство имён kga

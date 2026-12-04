@@ -38,7 +38,7 @@ bool parse_unsigned(llvm::StringRef text, unsigned& value) {
     return true;
 }
 
-}  // namespace
+}  // анонимное пространство имён
 
 std::string parse_cli(const std::vector<llvm::StringRef>& args, Options& options) {
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -98,4 +98,4 @@ std::string parse_cli(const std::vector<llvm::StringRef>& args, Options& options
     return {};
 }
 
-}  // namespace kga
+}  // пространство имён kga

@@ -1,18 +1,18 @@
-# Local CMake builds
+# Локальные сборки CMake
 /build/
 /build-*/
 /cmake-build-*/
 /CMakeUserPresets.json
 /compile_commands.json
 
-# Analyzer output from the README examples
+# Результаты работы анализатора из примеров в README
 /findings.csv
 
-# Editor and OS metadata
+# Служебные файлы редакторов и операционной системы
 /.idea/
 /.vscode/
 .DS_Store
 
-# Python cache
+# Кеш Python
 __pycache__/
 *.py[cod]

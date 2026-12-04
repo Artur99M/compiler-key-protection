@@ -218,7 +218,7 @@ std::vector<Record> analyze_body(
         return false;
     };
 
-    // Inline assembly может записать секрет в переданные локальные объекты.
+    // Ассемблерная вставка может записать секрет в переданные локальные объекты.
     auto taint_pointed_objects = [taint_object](const llvm::CallBase& call) -> bool {
         bool changed = false;
         for (unsigned i = 0; i < call.arg_size(); ++i) {
@@ -233,7 +233,7 @@ std::vector<Record> analyze_body(
                                     taint_object](llvm::CallBase& call) -> bool {
         const llvm::Value* dest = call.getArgOperand(0);
         const llvm::Value* second = call.getArgOperand(1);
-        // memset takes a fill byte; memcpy and memmove take a source address.
+        // memset принимает байт заполнения, а memcpy и memmove — адрес источника.
         const bool secret_source =
             is_secret(second) || (!llvm::isa<llvm::AnyMemSetInst>(call) && is_tainted_object(second));
         const bool secret_range = is_secret(dest) || is_secret(call.getArgOperand(2));
@@ -559,7 +559,7 @@ std::vector<Record> analyze_body(
     return records;
 }
 
-} // namespace
+} // анонимное пространство имён
 
 AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
     AnalysisResult result;
@@ -620,4 +620,4 @@ AnalysisResult analyze_function(llvm::Function& fn, unsigned secret_arg) {
     return result;
 }
 
-} // namespace kga
+} // пространство имён kga

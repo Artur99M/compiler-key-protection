@@ -91,7 +91,7 @@ INSTANTIATE_TEST_SUITE_P(Analysis, NumberedFixtureTest, testing::ValuesIn(number
                              return info.param.function_name;
                          });
 
-} // namespace
+} // анонимное пространство имён
 
 TEST(AnalysisTest, FollowsDirectCallsAndRevisitsRecursiveCalleeForNewSecretArgument) {
     auto load = kga::load_module("tests/fixtures/interprocedural.ll");

@@ -23,7 +23,7 @@ enum class Kind {
   SecretMask,
   SecretAllocationSize,
   UnknownCall,                 // ограничение: неизвестный вызов
-  InlineAsm,                   // ограничение: inline assembly
+  InlineAsm,                   // ограничение: ассемблерная вставка
   UnsupportedMemoryAccess      // ограничение: неподдерживаемый доступ к памяти
 };
 
@@ -55,4 +55,4 @@ struct AnalysisResult {
 // Человекочитаемые строки классов/ограничений (для CSV и консоли).
 llvm::StringRef kind_to_string(Kind kind);
 
-}  // namespace kga
+}  // пространство имён kga

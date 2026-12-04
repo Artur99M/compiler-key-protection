@@ -56,4 +56,4 @@ llvm::StringRef kind_to_string(Kind kind) {
   return "unknown";
 }
 
-}  // namespace kga
+}  // пространство имён kga
