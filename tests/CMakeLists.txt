@@ -14,9 +14,18 @@ add_test(NAME compare-ir
 
 if(KG_CLANG)
     foreach(level IN ITEMS O0 O3)
+        if(level STREQUAL "O0")
+            set(expected_state zeroed)
+        else()
+            set(expected_state secret)
+        endif()
         add_test(NAME cleanup-check-${level}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_cleanup_exit.py"
                     "${KG_CLANG}" "$<TARGET_FILE:keyguard-analyze>"
-                    "${PROJECT_SOURCE_DIR}/examples/cleanup_comparison.c" ${level})
+                    "${PROJECT_SOURCE_DIR}/examples/cleanup_comparison.c" cleanup_comparison ${level} ${expected_state})
+        add_test(NAME no-cleanup-control-${level}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_cleanup_exit.py"
+                    "${KG_CLANG}" "$<TARGET_FILE:keyguard-analyze>"
+                    "${PROJECT_SOURCE_DIR}/examples/no_cleanup.c" no_cleanup ${level} secret)
     endforeach()
 endif()

@@ -112,6 +112,20 @@ CTest компилирует `examples/cleanup_comparison.c` и проверяе
 `cleanup_comparison`: при `-O0` ожидается код 0 и подтверждённое обнуление,
 при `-O3` — код 2 и запись `uncleared_buffer` в отчёте.
 
+### Контроль без очистки
+
+Функция `no_cleanup` в `examples/no_cleanup.c` записывает секретный байт
+в локальный буфер и возвращается после его использования. При `-O0`
+и `-O3` в CSV ожидается `uncleared_buffer`, а `--check-cleanup`
+возвращает код 2. Для ручной проверки со сборкой LLVM IR используйте Clang
+из той же установки LLVM, что и при сборке анализатора.
+
+```sh
+clang -O0 -S -emit-llvm examples/no_cleanup.c -o build/no_cleanup.ll
+build/src/keyguard-analyze build/no_cleanup.ll --function no_cleanup \
+  --secret-arg 0 --check-cleanup --csv build/no_cleanup.csv
+```
+
 ### Сравнение LLVM IR при оптимизации
 
 Сценарий на Python 3 собирает один исходник с `-O0`, `-O2` и `-O3`,
